@@ -8,12 +8,16 @@
 // the gateway, between any browsers, and everyone sees who else is here and
 // where their caret is; without it, edits sync only between tabs of this
 // browser, with no presence.
+//
+// With a gateway, the document is also saved in this browser (IndexedDB), so
+// it opens at once and edits made offline survive a reload.
 
 import { useEffect, useRef, useState } from "react";
 
 import { loadCRDT } from "@/lib/crdt";
 import { TextareaBinding } from "@/lib/editor/binding";
 import { utf16ToCp } from "@/lib/editor/text";
+import { openOfflineStore, type OfflineStore, type SavedDocument } from "@/lib/sync/offline-store";
 import type { Identity, Peer } from "@/lib/sync/server-protocol";
 import { CollabSession, randomReplicaId } from "@/lib/sync/session";
 import { broadcastChannelTransport, type Transport } from "@/lib/sync/transport";
@@ -39,6 +43,20 @@ const STATUS_TEXT: Record<ConnectionStatus, string> = {
   closed: "disconnected",
 };
 
+/**
+ * The saved copy of a document, or null where the browser allows none
+ * (some private windows): the editor then works as before, without it.
+ */
+async function openSaved(docId: string): Promise<{ store: OfflineStore; saved: SavedDocument } | null> {
+  try {
+    const store = await openOfflineStore(docId);
+    return { store, saved: await store.load() };
+  } catch (err) {
+    console.warn("editor: edits cannot be saved in this browser:", err);
+    return null;
+  }
+}
+
 export function CollabEditor({ docId }: { docId: string }) {
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [status, setStatus] = useState<Status>({ state: "loading" });
@@ -54,10 +72,15 @@ export function CollabEditor({ docId }: { docId: string }) {
     let session: CollabSession | undefined;
     let binding: TextareaBinding | undefined;
     let stopCursor = () => {};
+    let store: OfflineStore | undefined;
 
-    loadCRDT()
-      .then((crdt) => {
-        if (closed || !textarea.current) return;
+    Promise.all([loadCRDT(), GATEWAY_URL ? openSaved(docId) : null])
+      .then(([crdt, offline]) => {
+        if (closed || !textarea.current) {
+          offline?.store.close();
+          return;
+        }
+        store = offline?.store;
         // The transport and the session must share the replica: the
         // server only accepts ops made by the replica that joined.
         const replica = randomReplicaId();
@@ -68,11 +91,13 @@ export function CollabEditor({ docId }: { docId: string }) {
               replica,
               onStatus: (s, you) => setConnection((prev) => ({ kind: "server", status: s, you: you ?? (prev.kind === "server" ? prev.you : undefined) })),
               onPeers: setPeers,
+              offline: offline ? { store: offline.store, ...offline.saved } : undefined,
             })
           : null;
         const transport: Transport = server ?? broadcastChannelTransport(docId);
         const s = new CollabSession(crdt, transport, replica);
         session = s;
+        if (offline) s.restore(offline.saved.ops);
         const el = textarea.current;
         binding = new TextareaBinding(el, s, { onLengthChange: setLength });
 
@@ -103,6 +128,7 @@ export function CollabEditor({ docId }: { docId: string }) {
       stopCursor();
       binding?.dispose();
       session?.close();
+      store?.close();
       setLive(null);
       setPeers([]);
     };
