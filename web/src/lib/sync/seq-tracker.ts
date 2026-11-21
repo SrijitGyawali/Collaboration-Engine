@@ -10,8 +10,13 @@
  * below it; numbers seen beyond a gap wait until the gap fills.
  */
 export class SeqTracker {
-  #contiguous = 0;
+  #contiguous: number;
   #ahead = new Set<number>();
+
+  /** start: everything up to it was seen on an earlier visit. */
+  constructor(start = 0) {
+    this.#contiguous = start;
+  }
 
   /** The highest sequence number such that every one up to it has been seen. */
   get last(): number {

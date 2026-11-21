@@ -112,6 +112,15 @@ export class CollabSession {
     }
   }
 
+  /**
+   * Applies ops saved on an earlier visit. They are not sent: whoever saved
+   * them knows which still need to be (see drain.ts).
+   */
+  restore(ops: WireOp[]): void {
+    this.#assertOpen();
+    this.#applyRemote(ops);
+  }
+
   /** Calls listener after every batch of remote ops that changed anything. */
   onRemoteUpdate(listener: (update: RemoteUpdate) => void): () => void {
     this.#listeners.add(listener);

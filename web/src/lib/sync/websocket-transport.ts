@@ -16,12 +16,18 @@
 // Session messages that only make sense between tabs (hello, state) are not
 // sent: the server catches clients up from lastSeq instead.
 //
+// With a saved copy (offline-store.ts), every op and how far history is
+// complete are written to disk as they come, and edits an earlier visit left
+// unsent are delivered before the first join (drain.ts).
+//
 // It also carries presence: it keeps the list of other editors (forgetting
 // one not heard from in three heartbeats, as the server does) and sends this
 // editor's cursor, at most every 50 ms and again after every reconnect.
 
 import type { WireOp } from "@/lib/crdt";
+import { drain } from "./drain";
 import type { SyncMessage } from "./messages";
+import type { OfflineStore } from "./offline-store";
 import { SeqTracker } from "./seq-tracker";
 import { opKey, parseServerMessage, type Cursor, type Identity, type Peer } from "./server-protocol";
 import type { Transport } from "./transport";
@@ -59,6 +65,8 @@ export interface WebSocketTransportOptions {
    * announces everyone every heartbeat (10 s), so 30 s is three missed.
    */
   peerTimeoutMs?: number;
+  /** Where to save the document between visits, and what it held. */
+  offline?: { store: OfflineStore; lastSeq: number; unacked: WireOp[] };
 }
 
 /** A transport that also carries presence. */
@@ -88,7 +96,9 @@ class WebSocketTransport implements PresenceTransport {
   #handler: ((data: unknown) => void) | null = null;
   /** Ops sent but not yet acknowledged, in the order they were made. */
   #unacked = new Map<string, WireOp>();
-  #seqs = new SeqTracker();
+  #seqs: SeqTracker;
+  /** Edits an earlier visit left unsent; sent before joining. */
+  #leftover = new Map<string, WireOp>();
   #joined = false;
   #closed = false;
   #attempt = 0;
@@ -103,6 +113,9 @@ class WebSocketTransport implements PresenceTransport {
 
   constructor(opts: WebSocketTransportOptions) {
     this.#opts = opts;
+    this.#seqs = new SeqTracker(opts.offline?.lastSeq);
+    for (const op of opts.offline?.unacked ?? []) this.#leftover.set(opKey(op.id), op);
+    globalThis.addEventListener?.("online", this.#onOnline);
     if (opts.onPeers) {
       const timeout = opts.peerTimeoutMs ?? DEFAULT_PEER_TIMEOUT_MS;
       this.#sweep = setInterval(() => this.#forgetSilentPeers(timeout), timeout / 3);
@@ -126,6 +139,7 @@ class WebSocketTransport implements PresenceTransport {
     for (const op of message.ops) {
       this.#unacked.set(opKey(op.id), op);
     }
+    this.#opts.offline?.store.addLocal(message.ops);
     // Before joining, the ops wait in the queue and go out after "joined".
     if (this.#joined) {
       this.#sendOps(message.ops);
@@ -141,6 +155,7 @@ class WebSocketTransport implements PresenceTransport {
     if (this.#retry) clearTimeout(this.#retry);
     if (this.#sweep) clearInterval(this.#sweep);
     if (this.#cursorTimer) clearTimeout(this.#cursorTimer);
+    globalThis.removeEventListener?.("online", this.#onOnline);
     this.#setPeers(new Map());
     this.#socket?.close(1000, "closed by the editor");
     this.#opts.onStatus?.("closed");
@@ -148,7 +163,11 @@ class WebSocketTransport implements PresenceTransport {
 
   #connect(): void {
     this.#opts.onStatus?.(this.#attempt === 0 ? "connecting" : "reconnecting");
-    const socket = (this.#opts.createSocket ?? ((url) => new WebSocket(url) as unknown as SocketLike))(this.#opts.url);
+    if (this.#leftover.size > 0) {
+      this.#drainLeftover();
+      return;
+    }
+    const socket = this.#createSocket();
     this.#socket = socket;
 
     socket.onopen = () => {
@@ -167,6 +186,50 @@ class WebSocketTransport implements PresenceTransport {
     socket.onerror = () => {}; // a close event always follows
   }
 
+  #createSocket(): SocketLike {
+    return (this.#opts.createSocket ?? ((url) => new WebSocket(url) as unknown as SocketLike))(this.#opts.url);
+  }
+
+  /**
+   * Sends what an earlier visit left unsent, then connects. New edits may
+   * build on those ops, so they must reach the server first.
+   */
+  #drainLeftover(): void {
+    const store = this.#opts.offline!.store;
+    drain([...this.#leftover.values()], {
+      url: this.#opts.url,
+      docId: this.#opts.docId,
+      lastSeq: this.#seqs.last,
+      createSocket: () => (this.#socket = this.#createSocket()),
+      onSettled: (key, error) => {
+        this.#leftover.delete(key);
+        if (error) {
+          console.warn(`sync: the server rejected ${key}: ${error}`);
+          store.rejected(key);
+        } else {
+          // Its seq is not recorded: history brings the op back with it.
+          store.acked([key], this.#seqs.last);
+        }
+      },
+    }).then(
+      () => {
+        if (!this.#closed) this.#connect();
+      },
+      () => {
+        this.#socket = null;
+        if (!this.#closed) this.#scheduleRetry();
+      },
+    );
+  }
+
+  /** The network is back: no need to sit out the rest of the backoff. */
+  #onOnline = (): void => {
+    if (!this.#retry || this.#closed) return;
+    clearTimeout(this.#retry);
+    this.#retry = null;
+    this.#connect();
+  };
+
   #receive(raw: unknown): void {
     const msg = parseServerMessage(raw);
     if (!msg) {
@@ -177,6 +240,10 @@ class WebSocketTransport implements PresenceTransport {
       case "remote":
         for (const { seq } of msg.ops) this.#seqs.add(seq);
         this.#handler?.({ type: "ops", from: "server", ops: msg.ops.map((o) => o.op) });
+        this.#opts.offline?.store.addRemote(
+          msg.ops.map((o) => o.op),
+          this.#seqs.last,
+        );
         break;
       case "joined":
         this.#joined = true;
@@ -217,8 +284,15 @@ class WebSocketTransport implements PresenceTransport {
         for (const ack of msg.acks) {
           this.#unacked.delete(ack.opId);
           if (ack.seq) this.#seqs.add(ack.seq);
-          if (ack.error) console.warn(`sync: the server rejected ${ack.opId}: ${ack.error}`);
+          if (ack.error) {
+            console.warn(`sync: the server rejected ${ack.opId}: ${ack.error}`);
+            this.#opts.offline?.store.rejected(ack.opId);
+          }
         }
+        this.#opts.offline?.store.acked(
+          msg.acks.filter((a) => !a.error).map((a) => a.opId),
+          this.#seqs.last,
+        );
         break;
     }
   }
@@ -270,6 +344,10 @@ class WebSocketTransport implements PresenceTransport {
       this.#opts.onStatus?.("closed");
       return;
     }
+    this.#scheduleRetry();
+  }
+
+  #scheduleRetry(): void {
     const { initialMs, maxMs } = this.#opts.backoff ?? { initialMs: 500, maxMs: 10_000 };
     const delay = Math.min(maxMs, initialMs * 2 ** this.#attempt) * (0.5 + Math.random() / 2);
     this.#attempt++;
