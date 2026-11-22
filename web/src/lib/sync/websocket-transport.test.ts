@@ -287,3 +287,58 @@ describe("websocketTransport presence", () => {
     expect(current().sentOfType("cursor")).toEqual([{ type: "cursor", cursor: caret(5) }]);
   });
 });
+
+describe("websocketTransport gap recovery", () => {
+  const remote = (...seqs: number[]) => ({ type: "remote", ops: seqs.map((seq) => ({ seq, op: op(seq, "ann") })) });
+
+  it("asks for a missing op once the hole has stayed open a second", () => {
+    const { current, joinCurrent } = setup();
+    joinCurrent();
+    current().receive(remote(1, 2));
+    current().receive(remote(5));
+    vi.advanceTimersByTime(999);
+    expect(current().sentOfType("catchup")).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(current().sentOfType("catchup")).toEqual([{ type: "catchup", lastSeq: 2 }]);
+  });
+
+  it("does not ask when the hole fills by itself", () => {
+    const { current, joinCurrent } = setup();
+    joinCurrent();
+    current().receive(remote(2));
+    current().receive(remote(1));
+    vi.advanceTimersByTime(5000);
+    expect(current().sentOfType("catchup")).toEqual([]);
+  });
+
+  it("notices a hole in front of its own acknowledged op", () => {
+    const { transport, current, joinCurrent } = setup();
+    joinCurrent();
+    transport.send({ type: "ops", from: "me", ops: [op(1)] });
+    current().receive({ type: "ack", acks: [{ opId: "1@me", seq: 2 }] });
+    vi.advanceTimersByTime(1000);
+    expect(current().sentOfType("catchup")).toEqual([{ type: "catchup", lastSeq: 0 }]);
+  });
+
+  it("keeps asking until the missing op arrives", () => {
+    const { current, joinCurrent } = setup();
+    joinCurrent();
+    current().receive(remote(2));
+    vi.advanceTimersByTime(2000);
+    expect(current().sentOfType("catchup")).toHaveLength(2);
+    current().receive(remote(1));
+    vi.advanceTimersByTime(5000);
+    expect(current().sentOfType("catchup")).toHaveLength(2);
+  });
+
+  it("checks the end of the history now and then, and stops when closed", () => {
+    const { transport, current, joinCurrent } = setup();
+    joinCurrent();
+    current().receive(remote(1));
+    vi.advanceTimersByTime(30_000);
+    expect(current().sentOfType("catchup")).toEqual([{ type: "catchup", lastSeq: 1 }]);
+    transport.close();
+    vi.advanceTimersByTime(90_000);
+    expect(current().sentOfType("catchup")).toHaveLength(1);
+  });
+});

@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { SeqTracker } from "./seq-tracker";
 
@@ -24,4 +24,16 @@ it("ignores repeats and old numbers", () => {
   const t = new SeqTracker();
   for (const seq of [1, 2, 2, 1, 3, 3]) t.add(seq);
   expect(t.last).toBe(3);
+});
+
+describe("gaps", () => {
+  it("reports a gap until it fills, and starts from a saved number", () => {
+    const t = new SeqTracker(4);
+    expect(t.last).toBe(4);
+    t.add(6);
+    expect(t.hasGap).toBe(true);
+    t.add(5);
+    expect(t.hasGap).toBe(false);
+    expect(t.last).toBe(6);
+  });
 });

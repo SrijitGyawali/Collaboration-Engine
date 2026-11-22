@@ -16,6 +16,11 @@
 // Session messages that only make sense between tabs (hello, state) are not
 // sent: the server catches clients up from lastSeq instead.
 //
+// - A hole in the sequence numbers means a live message was lost (Redis
+//   delivers at most once). If it has not filled by itself within a second,
+//   the missing ops are asked for; every 30 seconds the end of the history is
+//   checked too, since losing the very last message leaves no hole.
+//
 // With a saved copy (offline-store.ts), every op and how far history is
 // complete are written to disk as they come, and edits an earlier visit left
 // unsent are delivered before the first join (drain.ts).
@@ -79,6 +84,11 @@ export interface PresenceTransport extends Transport {
 export const CURSOR_THROTTLE_MS = 50;
 const DEFAULT_PEER_TIMEOUT_MS = 30_000;
 
+/** A hole in the sequence numbers gets this long to fill by itself. */
+export const GAP_WAIT_MS = 1_000;
+/** How often to check that nothing after the last op is missing. */
+export const RESYNC_MS = 30_000;
+
 /** The server accepts up to 1000 ops per message; stay well below. */
 const MAX_OPS_PER_MESSAGE = 500;
 const OPEN = 1;
@@ -103,6 +113,8 @@ class WebSocketTransport implements PresenceTransport {
   #closed = false;
   #attempt = 0;
   #retry: ReturnType<typeof setTimeout> | null = null;
+  #gapTimer: ReturnType<typeof setTimeout> | null = null;
+  #resync: ReturnType<typeof setInterval>;
   /** Other editors, with when each was last heard from. */
   #peers = new Map<string, { peer: Peer; seen: number }>();
   #sweep: ReturnType<typeof setInterval> | null = null;
@@ -115,6 +127,7 @@ class WebSocketTransport implements PresenceTransport {
     this.#opts = opts;
     this.#seqs = new SeqTracker(opts.offline?.lastSeq);
     for (const op of opts.offline?.unacked ?? []) this.#leftover.set(opKey(op.id), op);
+    this.#resync = setInterval(() => this.#askForMissing(), RESYNC_MS);
     globalThis.addEventListener?.("online", this.#onOnline);
     if (opts.onPeers) {
       const timeout = opts.peerTimeoutMs ?? DEFAULT_PEER_TIMEOUT_MS;
@@ -154,6 +167,8 @@ class WebSocketTransport implements PresenceTransport {
     this.#closed = true;
     if (this.#retry) clearTimeout(this.#retry);
     if (this.#sweep) clearInterval(this.#sweep);
+    if (this.#gapTimer) clearTimeout(this.#gapTimer);
+    clearInterval(this.#resync);
     if (this.#cursorTimer) clearTimeout(this.#cursorTimer);
     globalThis.removeEventListener?.("online", this.#onOnline);
     this.#setPeers(new Map());
@@ -239,6 +254,7 @@ class WebSocketTransport implements PresenceTransport {
     switch (msg.type) {
       case "remote":
         for (const { seq } of msg.ops) this.#seqs.add(seq);
+        this.#watchGap();
         this.#handler?.({ type: "ops", from: "server", ops: msg.ops.map((o) => o.op) });
         this.#opts.offline?.store.addRemote(
           msg.ops.map((o) => o.op),
@@ -293,8 +309,29 @@ class WebSocketTransport implements PresenceTransport {
           msg.acks.filter((a) => !a.error).map((a) => a.opId),
           this.#seqs.last,
         );
+        this.#watchGap();
         break;
     }
+  }
+
+  /**
+   * Gives a hole in the sequence numbers a moment to fill (messages may
+   * overtake each other), then asks for what is missing, until it arrives.
+   */
+  #watchGap(): void {
+    if (!this.#seqs.hasGap || this.#gapTimer) return;
+    this.#gapTimer = setTimeout(() => {
+      this.#gapTimer = null;
+      if (!this.#seqs.hasGap) return;
+      this.#askForMissing();
+      this.#watchGap();
+    }, GAP_WAIT_MS);
+  }
+
+  #askForMissing(): void {
+    const socket = this.#socket;
+    if (!this.#joined || !socket || socket.readyState !== OPEN) return; // joining catches up anyway
+    socket.send(JSON.stringify({ type: "catchup", lastSeq: this.#seqs.last }));
   }
 
   /** Sends the latest cursor if joined and it changed (or always, if forced). */

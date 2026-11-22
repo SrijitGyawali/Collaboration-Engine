@@ -23,6 +23,11 @@ export class SeqTracker {
     return this.#contiguous;
   }
 
+  /** True while a number beyond `last` has been seen: something between is missing. */
+  get hasGap(): boolean {
+    return this.#ahead.size > 0;
+  }
+
   /** Records that seq has been seen. Repeats are harmless. */
   add(seq: number): void {
     if (seq <= this.#contiguous) return;
