@@ -277,6 +277,15 @@ func (s *Server) serve(ctx context.Context, conn *websocket.Conn) {
 			s.moveCursor(ctx, m, msg.Cursor)
 			continue
 		}
+		if msg.Type == typeCatchUp && msg.LastSeq >= 0 {
+			// Pub/sub may lose messages; history never does. A client that
+			// saw a hole in the sequence numbers fills it from here.
+			if _, err := s.catchUp(ctx, c, doc, msg.LastSeq); err != nil {
+				s.fail(conn, "could not load the document", err)
+				return
+			}
+			continue
+		}
 		if msg.Type != typeOps {
 			closeWith(conn, websocket.StatusPolicyViolation, "unexpected message type "+msg.Type)
 			return

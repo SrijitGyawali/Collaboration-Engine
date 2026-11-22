@@ -226,3 +226,29 @@ func TestSubscribeFailureAsksTheClientToRetry(t *testing.T) {
 		t.Errorf("%d subscriptions left after a failed join", srv.subscribed())
 	}
 }
+
+// A client that missed a message asks for what came after the last one it
+// has, on the same connection, and gets it from history.
+func TestCatchUpOnRequest(t *testing.T) {
+	url := startServer(t, nil)
+	alice, bob := dial(t, url), dial(t, url)
+	alice.join("doc", "alice")
+	bob.join("doc", "bob")
+	alice.send(map[string]any{"type": "ops", "ops": typed("alice", "abc")})
+	bob.next() // the live copy
+
+	bob.send(map[string]any{"type": "catchup", "lastSeq": 1})
+	msg := bob.next()
+	if msg.Type != typeRemote || len(msg.Ops) != 2 || msg.Ops[0].Seq != 2 || msg.Ops[1].Seq != 3 {
+		t.Errorf("got %+v, want seqs 2 and 3", msg)
+	}
+}
+
+func TestCatchUpRejectsANegativeSeq(t *testing.T) {
+	c := dial(t, startServer(t, nil))
+	c.join("doc", "alice")
+	c.send(map[string]any{"type": "catchup", "lastSeq": -1})
+	if code := c.closeStatus(); code != websocket.StatusPolicyViolation {
+		t.Errorf("closed with %v, want policy violation", code)
+	}
+}

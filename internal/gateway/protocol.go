@@ -17,6 +17,9 @@ import (
 //	    uses in op IDs; name (optional) is shown to others; lastSeq
 //	    (optional) is the last seq the client already has
 //	{"type":"ops","ops":[<wire op>, ...]}   local edits
+//	{"type":"catchup","lastSeq":41}
+//	    something after lastSeq never arrived (a lost pub/sub message):
+//	    answered with remote messages from history
 //	{"type":"cursor","cursor":{"anchor":<id>|null,"head":<id>|null}}
 //	    where this client's selection is: each end is the ID of the
 //	    character just before it, null for the document start
@@ -42,15 +45,16 @@ import (
 // is in the document's history; a client keeps the last one it has seen.
 
 const (
-	typeJoin   = "join"
-	typeOps    = "ops"
-	typeRemote = "remote"
-	typeJoined = "joined"
-	typeAck    = "ack"
-	typeCursor = "cursor"
-	typePeers  = "peers"
-	typePeer   = "peer"
-	typeLeft   = "left"
+	typeJoin    = "join"
+	typeOps     = "ops"
+	typeRemote  = "remote"
+	typeJoined  = "joined"
+	typeAck     = "ack"
+	typeCursor  = "cursor"
+	typeCatchUp = "catchup"
+	typePeers   = "peers"
+	typePeer    = "peer"
+	typeLeft    = "left"
 )
 
 // clientMessage is any message a client sends; fields unused by its type are
@@ -60,7 +64,7 @@ type clientMessage struct {
 	Doc     string `json:"doc,omitempty"`
 	Replica string `json:"replica,omitempty"`
 	Name    string `json:"name,omitempty"`
-	// LastSeq is, on join, the last sequence number the client already has;
+	// LastSeq is, on join and catchup, the last sequence number the client already has;
 	// catch-up sends only what comes after it. 0 means "nothing yet".
 	LastSeq int64     `json:"lastSeq,omitempty"`
 	Ops     []wire.Op `json:"ops,omitempty"`
