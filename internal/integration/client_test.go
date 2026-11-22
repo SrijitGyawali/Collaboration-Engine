@@ -3,6 +3,8 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -265,6 +267,32 @@ func (c *client) moveTo(url string) {
 	c.url = url
 	c.mu.Unlock()
 	c.connect()
+}
+
+// resync asks for everything after the last gap-free seq, as the browser
+// does when a hole in the sequence numbers stays open.
+func (c *client) resync() {
+	c.mu.Lock()
+	conn, last := c.conn, c.last
+	c.mu.Unlock()
+	c.write(conn, map[string]any{"type": "catchup", "lastSeq": last})
+}
+
+// gap reports whether a seq arrived beyond one that has not.
+func (c *client) gap() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.seqs) > 0
+}
+
+var errNoGap = errors.New("no gap in the sequence numbers")
+
+// settled reports whether every edit has been acknowledged.
+func (c *client) settled() error {
+	if n := c.pending(); n > 0 {
+		return fmt.Errorf("%s still has %d unacknowledged ops", c.replica, n)
+	}
+	return nil
 }
 
 // connections reports how many connections the client has opened.

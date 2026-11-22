@@ -229,6 +229,15 @@ func randomEdits(c *client, seed uint64, n int) {
 	}
 }
 
+// editAll has every client make n random edits at the same time.
+func editAll(clients []*client, n int) {
+	var wg sync.WaitGroup
+	for i, c := range clients {
+		wg.Go(func() { randomEdits(c, uint64(i), n) })
+	}
+	wg.Wait()
+}
+
 // concurrentEditing is the main scenario: several people type and delete at
 // the same time in one document; afterwards everyone, including the server,
 // has the same text. The clients are spread over the system's gateways.
@@ -239,11 +248,7 @@ func concurrentEditing(t *testing.T, s *system) {
 		clients = append(clients, newClient(t, s.urls[i%len(s.urls)], docID, name))
 	}
 
-	var wg sync.WaitGroup
-	for i, c := range clients {
-		wg.Go(func() { randomEdits(c, uint64(i), 60) })
-	}
-	wg.Wait()
+	editAll(clients, 60)
 
 	converged(t, s, docID, clients...)
 	if clients[0].length() == 0 {
