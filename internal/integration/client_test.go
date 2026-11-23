@@ -37,6 +37,7 @@ type client struct {
 	joined  chan struct{}
 	done    chan struct{}
 	dials   int // connections opened so far
+	dups    int // ops the server acknowledged as already stored
 }
 
 func newClient(t *testing.T, url, docID, replica string) *client {
@@ -173,6 +174,7 @@ func (c *client) read(conn *websocket.Conn, joined, done chan struct{}) {
 				OpID  string `json:"opId"`
 				Seq   int64  `json:"seq"`
 				Error string `json:"error"`
+				Dup   bool   `json:"duplicate"`
 			} `json:"acks"`
 		}
 		if err := json.Unmarshal(data, &msg); err != nil {
@@ -197,6 +199,9 @@ func (c *client) read(conn *websocket.Conn, joined, done chan struct{}) {
 			for _, a := range msg.Acks {
 				if a.Error != "" {
 					c.t.Errorf("%s: server rejected %s: %s", c.replica, a.OpID, a.Error)
+				}
+				if a.Dup {
+					c.dups++
 				}
 				delete(c.unacked, a.OpID)
 				c.saw(a.Seq)
@@ -293,6 +298,13 @@ func (c *client) settled() error {
 		return fmt.Errorf("%s still has %d unacknowledged ops", c.replica, n)
 	}
 	return nil
+}
+
+// duplicates reports how many resent ops turned out to be stored already.
+func (c *client) duplicates() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.dups
 }
 
 // connections reports how many connections the client has opened.
