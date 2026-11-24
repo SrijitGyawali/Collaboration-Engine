@@ -23,6 +23,10 @@ One file per working day: what was planned, what got built, what was learned, an
 | 16 | Nov 16 | Two gateways behind a Caddy proxy, cross-gateway tests in Go and the browser | [2026-11-16](2026-11-16.md) |
 | 17 | Nov 17 | Presence with a TTL and heartbeat, live cursors in the editor | [2026-11-17](2026-11-17.md) |
 | 19 | Nov 19 | Small day: peer count in the editor | [2026-11-19](2026-11-19.md) |
+| 21 | Nov 21 | Offline editing | [2026-11-21](2026-11-21.md) |
+| 22 | Nov 22 | Gap recovery | [2026-11-22](2026-11-22.md) |
+| 23 | Nov 23 | Failure tests | [2026-11-23](2026-11-23.md) |
+| 24 | Nov 24 | Outbox relay | [2026-11-24](2026-11-24.md) |
 
 ## Weekly goals
 
