@@ -102,6 +102,22 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Moves committed operations from the outbox table to Kafka. One only.
+  outbox-relay:
+    build:
+      context: ..
+      args:
+        SERVICE: outbox-relay
+    environment:
+      DATABASE_URL: postgres://collab:collab@postgres:5432/collab?sslmode=disable
+      KAFKA_BROKERS: redpanda:9092
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+    restart: unless-stopped
+
   # Each gateway is also published on its own port, so tests and demos can
   # put two editors on different gateways on purpose. Browsers use the proxy.
   gateway-a:
