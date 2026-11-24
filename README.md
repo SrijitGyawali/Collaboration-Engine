@@ -21,7 +21,7 @@ The CRDT's guarantees and API are documented in [internal/crdt](internal/crdt/do
 - **Example tests** for specific cases, such as the classic same-position conflict.
 - **Property tests:** hundreds of random sessions with 3 to 5 replicas on a network that delays, reorders and repeats messages, checked for convergence, for edits landing where they were made, and against an independent reference model.
 - **Fuzz tests** (Go's built-in fuzzer) for malformed operations, fuzzer-chosen editing histories and position edits. These also run in CI on every push.
-- **Integration tests** run the services as they are deployed: WebSocket clients, gateways, real gRPC, the sync service, PostgreSQL and Redis. They cover several people editing at once (on one gateway, and spread over two through Redis), reconnecting after a dropped connection, a gateway going away mid-edit, and the sync service restarting mid-edit.
+- **Integration tests** run the services as they are deployed: WebSocket clients, gateways, real gRPC, the sync service, PostgreSQL and Redis. They cover several people editing at once (on one gateway, and spread over two through Redis), reconnecting after a dropped connection, pub/sub losing messages, a gateway shut down or killed mid-edit, and the sync service restarting mid-edit or crashing between storing an edit and acknowledging it.
 
 ## Architecture
 
@@ -61,7 +61,7 @@ flowchart TB
 
 Redis Pub/Sub is fast but can lose messages, for example while Redis restarts. PostgreSQL has every operation, so a client that missed some fetches them by `seq`.
 
-**What runs today:** steps 1 to 6 work end to end, with two gateways behind a proxy in the Compose stack. Every edit also writes its outbox row; the Kafka relay and workers (step 7) are week 4. A client that misses Redis messages gets them back when it reconnects, from its last `seq`. Noticing the gap without a reconnect is not built yet.
+**What runs today:** steps 1 to 6 work end to end, with two gateways behind a proxy in the Compose stack. Every edit also writes its outbox row, and the relay publishes those to Kafka, keyed by document; the workers that consume them (the rest of step 7) are not built yet. A client that misses a Redis message sees the jump in `seq`, waits a second in case the message is only late, and asks its gateway for what is missing; it also checks every 30 seconds, since losing the very last message leaves no jump.
 
 ```text
                          ┌─▶ gateway A ─┐
@@ -149,6 +149,8 @@ make web-dev
 
 Open http://localhost:3000/editor in two different browsers. The proxy sends each connection to the gateway with fewer open connections, so two editors usually end up on different gateways and see each other's edits through Redis. If a gateway is stopped (`docker stop collab-engine-gateway-b-1`), its editors reconnect through the proxy to the other one and keep all their edits.
 
+The editor saves the document in the browser (IndexedDB). It opens from that copy at once, and edits made offline survive a reload and are delivered when the connection is back.
+
 Each editor sees who else is here, listed under the text, and their carets in their colour, with their name. A caret is sent as the ID of the character before it, so it stays on the same spot while others type.
 
 To run the browser-side end-to-end tests against the stack, including two editors on different gateways on purpose (each gateway is also published on its own port):
@@ -199,8 +201,8 @@ Run `make help` to list every target:
 | 0 | Repository, tooling, CI | Done |
 | 1 | CRDT core with property tests; WebAssembly build | Done: CRDT with property and fuzz tests, running in the browser; shared editor syncing between tabs |
 | 2 | WebSocket + PostgreSQL; split into services over gRPC | Done: data layer, WebSocket gateway, sync service over gRPC, browser editing through the server, Compose stack, and integration tests through every layer |
-| 3 | Redis fan-out, presence, offline editing, failure tests | In progress: Redis fan-out between gateways, two gateways behind a proxy, cross-gateway tests, presence and live cursors |
-| 4 | Outbox + Kafka workers, metrics, load test, demo | Not started |
+| 3 | Redis fan-out, presence, offline editing, failure tests | In progress: Redis fan-out between gateways, two gateways behind a proxy, cross-gateway tests, presence and live cursors, offline editing, gap recovery, failure tests |
+| 4 | Outbox + Kafka workers, metrics, load test, demo | In progress: outbox relay to Kafka |
 
 Day-by-day notes are in [track/](track/README.md).
 
