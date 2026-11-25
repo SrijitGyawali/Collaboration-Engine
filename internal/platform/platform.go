@@ -26,11 +26,12 @@ func Env(key, def string) string {
 }
 
 // NewLogger returns a JSON logger tagged with the service name. Set
-// LOG_LEVEL=debug for verbose output.
+// LOG_LEVEL is debug, info (the default), warn or error; anything else
+// means info.
 func NewLogger(service string) *slog.Logger {
-	level := slog.LevelInfo
-	if Env("LOG_LEVEL", "info") == "debug" {
-		level = slog.LevelDebug
+	var level slog.Level // info
+	if err := level.UnmarshalText([]byte(Env("LOG_LEVEL", "info"))); err != nil {
+		level = slog.LevelInfo
 	}
 	h := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level})
 	return slog.New(h).With("service", service)

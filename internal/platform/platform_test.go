@@ -1,6 +1,8 @@
 package platform
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -33,5 +35,18 @@ func TestRegisterHealth(t *testing.T) {
 	}
 	if body := rec.Body.String(); body != "ok" {
 		t.Errorf("body: got %q, want %q", body, "ok")
+	}
+}
+
+func TestNewLoggerReadsLogLevel(t *testing.T) {
+	for value, want := range map[string]slog.Level{
+		"debug": slog.LevelDebug, "info": slog.LevelInfo, "warn": slog.LevelWarn,
+		"error": slog.LevelError, "WARN": slog.LevelWarn, "loud": slog.LevelInfo, "": slog.LevelInfo,
+	} {
+		t.Setenv("LOG_LEVEL", value)
+		h := NewLogger("test").Handler()
+		if !h.Enabled(context.Background(), want) || (want > slog.LevelDebug && h.Enabled(context.Background(), want-1)) {
+			t.Errorf("LOG_LEVEL=%q: want %v", value, want)
+		}
 	}
 }
