@@ -17,7 +17,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/SrijitGyawali/Collaboration-Engine/internal/gateway"
 	"github.com/SrijitGyawali/Collaboration-Engine/internal/platform"
@@ -39,7 +38,7 @@ func main() {
 		cfg := gateway.Config{
 			Backend:        backend,
 			Log:            log,
-			AllowedOrigins: splitList(platform.Env("GATEWAY_ALLOWED_ORIGINS", "localhost:3000")),
+			AllowedOrigins: platform.List(platform.Env("GATEWAY_ALLOWED_ORIGINS", "localhost:3000")),
 		}
 		if addr := platform.Env("REDIS_ADDR", ""); addr != "" {
 			r, err := pubsub.NewRedis(ctx, addr, log)
@@ -75,15 +74,4 @@ func main() {
 		mux.Handle("GET /ws", ws)
 		return platform.ServeHTTP(ctx, log, platform.Env("GATEWAY_ADDR", ":8080"), mux)
 	})
-}
-
-// splitList splits a comma-separated setting, ignoring blanks.
-func splitList(s string) []string {
-	var out []string
-	for part := range strings.SplitSeq(s, ",") {
-		if part = strings.TrimSpace(part); part != "" {
-			out = append(out, part)
-		}
-	}
-	return out
 }

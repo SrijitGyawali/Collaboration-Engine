@@ -10,7 +10,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/SrijitGyawali/Collaboration-Engine/internal/events"
 	"github.com/SrijitGyawali/Collaboration-Engine/internal/platform"
@@ -32,7 +31,7 @@ func main() {
 		}
 		defer st.Close()
 
-		brokers := strings.Split(platform.Env("KAFKA_BROKERS", "localhost:19092"), ",")
+		brokers := platform.List(platform.Env("KAFKA_BROKERS", "localhost:19092"))
 		producer, err := events.NewProducer(ctx, brokers)
 		if err != nil {
 			return err

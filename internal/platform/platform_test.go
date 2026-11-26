@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 )
 
@@ -47,6 +48,20 @@ func TestNewLoggerReadsLogLevel(t *testing.T) {
 		h := NewLogger("test").Handler()
 		if !h.Enabled(context.Background(), want) || (want > slog.LevelDebug && h.Enabled(context.Background(), want-1)) {
 			t.Errorf("LOG_LEVEL=%q: want %v", value, want)
+		}
+	}
+}
+
+func TestList(t *testing.T) {
+	for in, want := range map[string][]string{
+		"a:9092":                 {"a:9092"},
+		"a:9092, b:9092,":        {"a:9092", "b:9092"},
+		" localhost:3000 ,, x  ": {"localhost:3000", "x"},
+		"":                       nil,
+		" , ":                    nil,
+	} {
+		if got := List(in); !slices.Equal(got, want) {
+			t.Errorf("List(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

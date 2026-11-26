@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -23,6 +24,19 @@ func Env(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// List splits a comma-separated setting such as KAFKA_BROKERS into its
+// items, trimming spaces and skipping empty ones, so "a:9092, b:9092," is
+// two items.
+func List(s string) []string {
+	var out []string
+	for part := range strings.SplitSeq(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 // NewLogger returns a JSON logger tagged with the service name. Set
