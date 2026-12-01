@@ -167,3 +167,58 @@ func BenchmarkText10k(b *testing.B) {
 		_ = doc.Text()
 	}
 }
+
+// Loading a 20,000-character document typed by three people, interleaved:
+// by replaying every op, or from a snapshot.
+func benchmarkHistory(b *testing.B) []Op {
+	b.Helper()
+	var ops []Op
+	docs := []*Document{NewDocument("a"), NewDocument("b"), NewDocument("c")}
+	after := []ID{Root, Root, Root}
+	for i := range 20_000 {
+		w := i % 3
+		op, err := docs[w].InsertAfter(after[w], 'x')
+		if err != nil {
+			b.Fatal(err)
+		}
+		after[w] = op.ID
+		for j, d := range docs {
+			if j != w {
+				if _, err := d.Apply(op); err != nil {
+					b.Fatal(err)
+				}
+			}
+		}
+		ops = append(ops, op)
+	}
+	return ops
+}
+
+func BenchmarkLoadByReplay(b *testing.B) {
+	ops := benchmarkHistory(b)
+	b.ResetTimer()
+	for b.Loop() {
+		d := NewDocument("server")
+		for _, op := range ops {
+			_, _ = d.Apply(op)
+		}
+	}
+}
+
+func BenchmarkLoadFromSnapshot(b *testing.B) {
+	d := NewDocument("server")
+	for _, op := range benchmarkHistory(b) {
+		_, _ = d.Apply(op)
+	}
+	data, err := d.Snapshot()
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.SetBytes(int64(len(data)))
+	b.ResetTimer()
+	for b.Loop() {
+		if _, err := Restore("server", data); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
