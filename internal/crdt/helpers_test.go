@@ -5,7 +5,7 @@ import "testing"
 // typeOps types s on doc one character at a time, starting after the given
 // ID, the way a user typing would. It returns the ops in typing order, ready
 // to send to other replicas.
-func typeOps(t *testing.T, doc *Document, after ID, s string) []Op {
+func typeOps(t testing.TB, doc *Document, after ID, s string) []Op {
 	t.Helper()
 	var ops []Op
 	for _, r := range s {
@@ -21,7 +21,7 @@ func typeOps(t *testing.T, doc *Document, after ID, s string) []Op {
 
 // applyAll applies ops to doc in order, as if they arrived from another
 // replica, failing the test on any error.
-func applyAll(t *testing.T, doc *Document, ops []Op) {
+func applyAll(t testing.TB, doc *Document, ops []Op) {
 	t.Helper()
 	for _, op := range ops {
 		if _, err := doc.Apply(op); err != nil {

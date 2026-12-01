@@ -47,7 +47,7 @@ func referenceText(doc *Document) string {
 // listed twice, a buffered op that should have been released), and such bugs
 // only show up many edits later. Checking the structure directly catches
 // them at the step that caused them.
-func checkInvariants(t *testing.T, doc *Document) {
+func checkInvariants(t testing.TB, doc *Document) {
 	t.Helper()
 
 	// The order list holds every character exactly once, and the same
