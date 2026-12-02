@@ -68,7 +68,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        service: [sync, gateway, outbox-relay]
+        service: [sync, gateway, outbox-relay, worker]
     steps:
       - uses: actions/checkout@v5
       # The same Dockerfile and build argument that docker compose uses.

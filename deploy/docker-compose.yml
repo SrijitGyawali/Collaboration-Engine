@@ -118,6 +118,24 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Saves a snapshot of each document every 100 operations, from Kafka.
+  worker:
+    build:
+      context: ..
+      args:
+        SERVICE: worker
+    environment:
+      DATABASE_URL: postgres://collab:collab@postgres:5432/collab?sslmode=disable
+      KAFKA_BROKERS: redpanda:9092
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+      outbox-relay:
+        condition: service_started
+    restart: unless-stopped
+
   # Each gateway is also published on its own port, so tests and demos can
   # put two editors on different gateways on purpose. Browsers use the proxy.
   gateway-a:
