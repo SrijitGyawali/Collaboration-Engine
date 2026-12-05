@@ -27,6 +27,9 @@ One file per working day: what was planned, what got built, what was learned, an
 | 22 | Nov 22 | Gap recovery | [2026-11-22](2026-11-22.md) |
 | 23 | Nov 23 | Failure tests | [2026-11-23](2026-11-23.md) |
 | 24 | Nov 24 | Outbox relay | [2026-11-24](2026-11-24.md) |
+| 31 | Dec 1 | CRDT snapshots (Snapshot, Restore), fuzz-tested | [2026-12-01](2026-12-01.md) |
+| 32 | Dec 2 | Snapshot worker: Kafka consumer group | [2026-12-02](2026-12-02.md) |
+| 35 | Dec 5 | The sync service loads from snapshots | [2026-12-05](2026-12-05.md) |
 
 ## Weekly goals
 

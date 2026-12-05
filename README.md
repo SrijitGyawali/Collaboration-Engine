@@ -61,7 +61,7 @@ flowchart TB
 
 Redis Pub/Sub is fast but can lose messages, for example while Redis restarts. PostgreSQL has every operation, so a client that missed some fetches them by `seq`.
 
-**What runs today:** steps 1 to 6 work end to end, with two gateways behind a proxy in the Compose stack. Every edit also writes its outbox row, and the relay publishes those to Kafka, keyed by document; the workers that consume them (the rest of step 7) are not built yet. A client that misses a Redis message sees the jump in `seq`, waits a second in case the message is only late, and asks its gateway for what is missing; it also checks every 30 seconds, since losing the very last message leaves no jump.
+**What runs today:** steps 1 to 6 work end to end, with two gateways behind a proxy in the Compose stack. Every edit also writes its outbox row, and the relay publishes those to Kafka, keyed by document. The snapshot worker reads them and saves a snapshot of each document every 100 operations, and the sync service loads a document from its newest snapshot, replaying only what came after (about 4.5 times faster than replaying everything, for a 20,000-character document). The history worker is not built yet. A client that misses a Redis message sees the jump in `seq`, waits a second in case the message is only late, and asks its gateway for what is missing; it also checks every 30 seconds, since losing the very last message leaves no jump.
 
 ```text
                          ┌─▶ gateway A ─┐
@@ -96,7 +96,7 @@ cmd/
   gateway/        WebSocket server; sends every edit to sync over gRPC, hears edits back through Redis
   sync/           gRPC server around the sync service; PostgreSQL writes, Redis publishes
   outbox-relay/   Publishes outbox rows to Kafka
-  worker/         Kafka consumers: snapshots, history
+  worker/         Kafka consumer group: a snapshot every 100 operations
   crdt-wasm/      Exposes internal/crdt to the browser as WebAssembly
 internal/
   crdt/           The CRDT library (standard library only)
@@ -202,7 +202,7 @@ Run `make help` to list every target:
 | 1 | CRDT core with property tests; WebAssembly build | Done: CRDT with property and fuzz tests, running in the browser; shared editor syncing between tabs |
 | 2 | WebSocket + PostgreSQL; split into services over gRPC | Done: data layer, WebSocket gateway, sync service over gRPC, browser editing through the server, Compose stack, and integration tests through every layer |
 | 3 | Redis fan-out, presence, offline editing, failure tests | In progress: Redis fan-out between gateways, two gateways behind a proxy, cross-gateway tests, presence and live cursors, offline editing, gap recovery, failure tests |
-| 4 | Outbox + Kafka workers, metrics, load test, demo | In progress: outbox relay to Kafka |
+| 4 | Outbox + Kafka workers, metrics, load test, demo | In progress: outbox relay to Kafka, snapshot worker, loading from snapshots |
 
 Day-by-day notes are in [track/](track/README.md).
 
