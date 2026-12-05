@@ -33,6 +33,15 @@ type Store interface {
 	OperationsSince(ctx context.Context, docID string, afterSeq int64, limit int) ([]store.Operation, error)
 }
 
+// Snapshots is implemented by stores that keep snapshots (*store.Store does,
+// filled by the snapshot worker). With one, a document loads from its newest
+// snapshot and replays only the operations after it.
+type Snapshots interface {
+	LatestSnapshot(ctx context.Context, docID string) (store.Snapshot, error)
+}
+
+var _ Snapshots = (*store.Store)(nil)
+
 // Both stores must keep satisfying Store; this fails to compile otherwise.
 var (
 	_ Store = (*store.Store)(nil)

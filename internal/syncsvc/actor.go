@@ -3,6 +3,7 @@ package syncsvc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -53,7 +54,8 @@ func (a *actor) run() {
 }
 
 // loaded returns the CRDT, building it from storage if needed: the document
-// is created if new, and its whole history is replayed.
+// is created if new, restored from its newest snapshot when the store keeps
+// them, and the history after that replayed.
 func (a *actor) loaded(ctx context.Context) (*crdt.Document, error) {
 	if a.doc != nil {
 		return a.doc, nil
@@ -65,8 +67,7 @@ func (a *actor) loaded(ctx context.Context) (*crdt.Document, error) {
 
 	// The server's replica only receives ops; it never makes local edits,
 	// so its name is never used in an ID.
-	doc := crdt.NewDocument("server")
-	var after int64
+	doc, after := a.fromSnapshot(ctx)
 	for {
 		page, err := st.OperationsSince(ctx, a.docID, after, store.MaxPage)
 		if err != nil {
@@ -88,6 +89,33 @@ func (a *actor) loaded(ctx context.Context) (*crdt.Document, error) {
 	a.svc.log.Debug("document loaded", "doc", a.docID, "seq", after)
 	a.doc = doc
 	return doc, nil
+}
+
+// fromSnapshot returns the document's newest snapshot and its seq, or an
+// empty document and 0. A snapshot only saves time: if it is missing,
+// unreadable or invalid, the whole history is replayed instead.
+func (a *actor) fromSnapshot(ctx context.Context) (*crdt.Document, int64) {
+	// The server's replica only receives ops; it never makes local edits,
+	// so its name is never used in an ID.
+	empty := crdt.NewDocument("server")
+	snaps, ok := a.svc.store.(Snapshots)
+	if !ok {
+		return empty, 0
+	}
+	snap, err := snaps.LatestSnapshot(ctx, a.docID)
+	if errors.Is(err, store.ErrNotFound) {
+		return empty, 0
+	}
+	if err != nil {
+		a.svc.log.Warn("could not read the snapshot; replaying everything", "doc", a.docID, "err", err)
+		return empty, 0
+	}
+	doc, err := crdt.Restore("server", snap.State)
+	if err != nil {
+		a.svc.log.Error("bad snapshot; replaying everything", "doc", a.docID, "seq", snap.Seq, "err", err)
+		return empty, 0
+	}
+	return doc, snap.Seq
 }
 
 func replay(doc *crdt.Document, stored store.Operation) error {
